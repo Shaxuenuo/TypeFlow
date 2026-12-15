@@ -6,6 +6,43 @@
   const HISTORY_KEY = 'typeflow.results.v1';
   const THEME_KEY = 'typeflow.theme.v1';
   const CARET_KEY = 'typeflow.caret.v1';
+  const CONTRAST_KEY = 'typeflow.highcontrast.v1';
+  const BLIND_KEY = 'typeflow.blind.v1';
+  const MISTAKES_KEY = 'typeflow.keymistakes.v1';
+  // Remember the user's preferred test controls across visits and page reloads.
+  // Results, mistakes and test preferences are all stored on this browser only.
+  const TEST_SETTINGS_KEY = 'typeflow.testSettings.v1';
+  const readMistakes = () => {
+    try {
+      const x = JSON.parse(localStorage.getItem(MISTAKES_KEY) || '{}');
+      return x && typeof x === 'object' && !Array.isArray(x) ? x : {};
+    } catch { return {}; }
+  };
+  const saveMistakes = (tally) => {
+    if (!Object.keys(tally).length) return;
+    try {
+      const profile = readMistakes();
+      Object.entries(tally).forEach(([key,count]) => {
+        if (/^[a-z0-9]$/.test(key) && Number.isFinite(count) && count > 0)
+          profile[key] = (Number(profile[key]) || 0) + count;
+      });
+      localStorage.setItem(MISTAKES_KEY, JSON.stringify(profile));
+    } catch { /* no persistent storage */ }
+  };
+  // Only count newly inserted incorrect characters. Backspace itself is never an error.
+  function tallyNewMistakes(expected, previous, current, tally) {
+    if (current.length <= previous.length || !current.startsWith(previous)) return;
+    for (let i=previous.length; i<current.length && i<expected.length; i++) {
+      if (current[i] !== expected[i]) {
+        const key = expected[i].toLowerCase();
+        if (/^[a-z0-9]$/.test(key)) tally[key] = (tally[key] || 0) + 1;
+      }
+    }
+  }
+  const topMistakes = (limit=4) => Object.entries(readMistakes())
+    .filter(([key,count]) => /^[a-z0-9]$/.test(key) && Number.isFinite(Number(count)) && Number(count)>0)
+    .sort((a,b)=>Number(b[1])-Number(a[1])).slice(0,limit);
+
   const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
   const pick = (list) => list[Math.floor(Math.random() * list.length)];
   const safeHistory = () => {
@@ -43,6 +80,23 @@
       theme = document.body.classList.contains('light') ? 'dark' : 'light';
       apply(theme);
     }));
+  }
+
+  function setupContrast() {
+    let enabled = false;
+    try { enabled = localStorage.getItem(CONTRAST_KEY) === 'on'; } catch {}
+    function apply() {
+      document.body.classList.toggle('high-contrast', enabled);
+      $$('[data-contrast-toggle]').forEach(button => {
+        button.classList.toggle('selected', enabled);
+        button.setAttribute('aria-pressed', String(enabled));
+        button.setAttribute('aria-label', enabled ? 'Disable high contrast' : 'Enable high contrast');
+        button.title = enabled ? 'Disable high contrast' : 'Enable high contrast';
+      });
+      try { localStorage.setItem(CONTRAST_KEY, enabled ? 'on' : 'off'); } catch {}
+    }
+    apply();
+    $$('[data-contrast-toggle]').forEach(button => button.addEventListener('click', () => {enabled = !enabled; apply();}));
   }
 
   // A single caret element is animated by the Web Animations API.
@@ -366,6 +420,31 @@
     const status = $('#typing-status');
     let mode = 'words', language = 'javascript', duration = 30;
     let testType = 'time', wordGoal = 25, quoteLength = 'medium';
+
+    // Load the last selected mode and options BEFORE rendering the first prompt.
+    // Each field is validated so a stale/corrupt browser value cannot break the page.
+    try {
+      const saved = JSON.parse(localStorage.getItem(TEST_SETTINGS_KEY) || '{}');
+      if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+        if (['words', 'quotes', 'code'].includes(saved.mode)) mode = saved.mode;
+        if (['time', 'words'].includes(saved.testType)) testType = saved.testType;
+        if ([15, 30, 60].includes(saved.duration)) duration = saved.duration;
+        if ([10, 25, 50, 100].includes(saved.wordGoal)) wordGoal = saved.wordGoal;
+        if (['all', 'short', 'medium', 'long', 'thicc'].includes(saved.quoteLength)) quoteLength = saved.quoteLength;
+        if (Object.hasOwn(languageNames, saved.language)) language = saved.language;
+      }
+    } catch { /* private browsing may block storage; fall back to defaults */ }
+    function rememberTestSettings() {
+      try {
+        localStorage.setItem(TEST_SETTINGS_KEY, JSON.stringify({
+          mode, testType, duration, wordGoal, quoteLength, language
+        }));
+      } catch { /* non-essential preference; never block typing */ }
+    }
+    let blindMode = false;
+    try { blindMode = localStorage.getItem(BLIND_KEY) === 'on'; } catch {}
+    let previousInput = '';
+    let sessionMistakes = {};
     let caretMotion = 'smooth';
     try { const stored = localStorage.getItem(CARET_KEY); if (['instant','fast','smooth'].includes(stored)) caretMotion = stored; } catch {}
     document.documentElement.dataset.caretMotion = caretMotion;
@@ -395,8 +474,8 @@
       const elapsed = elapsedSeconds();
       $('#timer').textContent = mode !== 'quotes' && testType === 'time' ? durationValue(duration - elapsed) : elapsedLabel(elapsed);
       $('#wpm').textContent = startedAt === null ? 0 : Math.round((correctTyped / 5) / (Math.max(elapsed, .001) / 60));
-      $('#accuracy').textContent = (typed.length ? Math.round(correctTyped / typed.length * 100) : 100) + '%';
-      $('#errors').textContent = typed.length - correctTyped;
+      $('#accuracy').textContent = blindMode && !finished ? '—' : (typed.length ? Math.round(correctTyped / typed.length * 100) : 100) + '%';
+      $('#errors').textContent = blindMode && !finished ? '—' : typed.length - correctTyped;
       $('#words-progress').textContent = `${completedWords(typed)} / ${wordGoal}`;
     }
     function refreshControls() {
@@ -443,22 +522,33 @@
         button.classList.toggle('selected', selected);
         button.setAttribute('aria-pressed', String(selected));
       });
+      $$('[data-blind]').forEach(button => {
+        const selected = (button.dataset.blind === 'on') === blindMode;
+        button.classList.toggle('selected', selected);
+        button.setAttribute('aria-pressed', String(selected));
+      });
+      prompt.classList.toggle('blind-input', blindMode && !finished);
       $('#language-picker').classList.toggle('hidden', mode !== 'code');
       $('#words-stat').classList.toggle('hidden', mode === 'quotes' || testType !== 'words');
       $('#timer-label').textContent = mode === 'quotes' || testType !== 'time' ? 'elapsed' : 'time';
       prompt.classList.toggle('code-text', mode === 'code');
       const tip = $('#typing-tip');
-      if (tip) tip.textContent = mode === 'quotes'
+      if (tip && blindMode) tip.textContent = 'Blind mode hides correctness highlights until the test ends. Keep your eyes on the prompt.';
+      else if (tip) tip.textContent = mode === 'quotes'
         ? 'Type the entire passage. The clock counts up; there is no time limit.'
         : mode === 'code' && testType === 'words'
         ? 'Code words count whitespace-separated code tokens. A word test may end mid-snippet.'
         : 'focus on accuracy first. speed comes naturally.';
     }
     function reset(focus = false) {
+      // Every user-initiated change resets the test; save its choices at the same time.
+      rememberTestSettings();
       if (animation !== null) clearInterval(animation);
       animation = null; finished = false; startedAt = null; statsScheduled = false;
       expected = generatePrompt(mode, language, testType, wordGoal, quoteLength);
       correctTyped = 0;
+      previousInput = '';
+      sessionMistakes = {};
       wordBoundaries = Array.from(expected.matchAll(/\S+/g), m => m.index + m[0].length);
       input.disabled = false; input.value = '';
       stage.classList.remove('is-done', 'is-active');
@@ -486,9 +576,12 @@
         elapsed: +elapsed.toFixed(2),
         wpm: wpm(expected, typed, Math.max(elapsed, 0.5)),
         accuracy: accuracy(expected, typed),
-        errors: errorCount(expected, typed), characters: typed.length
+        errors: errorCount(expected, typed), characters: typed.length,
+        blind: blindMode
       };
       appendHistory(record);
+      saveMistakes(sessionMistakes);
+      prompt.classList.remove('blind-input');
       stage.classList.add('is-done');
       input.disabled = true;
       paintPrompt(prompt, expected, typed, true);
@@ -523,6 +616,9 @@
         status.textContent = mode === 'quotes' ? 'finish the quote' : testType === 'words' ? `type ${wordGoal} words` : 'keep going';
         animation = setInterval(tick, 100);
       }
+      // Only tally fresh mistakes; do not repeatedly scan the entire prompt.
+      tallyNewMistakes(expected, previousInput, input.value, sessionMistakes);
+      previousInput = input.value;
       // Keep the critical typing path lean: only change colored spans and caret.
       correctTyped = paintPrompt(prompt, expected, input.value);
       scheduleStats();
@@ -540,6 +636,11 @@
       reset(true);
     }));
     $$('[data-quote-length]').forEach(button => button.addEventListener('click', () => { quoteLength = button.dataset.quoteLength; reset(true); }));
+    $$('[data-blind]').forEach(button => button.addEventListener('click', () => {
+      blindMode = button.dataset.blind === 'on';
+      try { localStorage.setItem(BLIND_KEY, blindMode ? 'on' : 'off'); } catch {}
+      reset(true);
+    }));
     $$('[data-caret-motion]').forEach(button => button.addEventListener('click', () => {
       caretMotion = button.dataset.caretMotion;
       document.documentElement.dataset.caretMotion = caretMotion;
@@ -572,18 +673,34 @@
     reset(true);
   }
 
+  function personalizedPrompt() {
+    const targets = topMistakes(3).map(([key]) => key);
+    if (!targets.length) return 'practice focus accuracy flow typing keyboard try again learn steady progress every small step builds confidence';
+    const focusedWords = words.filter(word => targets.some(key => word.includes(key)) && word.length >= 3);
+    const pool = focusedWords.length ? focusedWords : words;
+    return Array.from({length:38}, () => pick(pool)).join(' ');
+  }
+
   const lessons = [
     {title:'home row / left',description:'Rest your fingers on A S D F. Look at the screen, not the keyboard.',text:'asdf fdsa asdf dads fads sad fad asdf sad dad fad fads'},
     {title:'home row / right',description:'Keep your right fingers near J K L ;. Aim for relaxed, steady movement.',text:'jkl; ;lkj jkl; jkj lkj jkl; klj ;lkj jkj klj'},
     {title:'both hands',description:'Combine your home row keys. Prioritize accuracy over speed.',text:'asdf jkl; ask dad fall flask salad glad sad; flask jads'},
     {title:'simple words',description:'Find a comfortable rhythm as you type short everyday words.',text:'the and day look make feel good flow time word blue green bird life open world'},
     {title:'short sentences',description:'Practice punctuation, spacing, and the pace of complete sentences.',text:'Every small step matters. Find your flow and practice today. Accuracy comes before speed.'},
-    {title:'developer keys',description:'Practice special characters common in code. Tab enters two spaces.',text:'<div>hello</div>\nconst x = 42;\nif (x > 10) {\n  console.log(x);\n}'}
+    {title:'developer keys',description:'Practice special characters common in code. Tab enters two spaces.',text:'<div>hello</div>\nconst x = 42;\nif (x > 10) {\n  console.log(x);\n}'},
+    {title:'your tricky keys',description:'Exercises tailored to the keys you miss most in completed tests.',text:''}
   ];
   function setupPractice() {
     const input = $('#lesson-input'); if (!input) return;
     const stage = $('#lesson-stage'), prompt = $('#lesson-text');
-    let current = 0;
+    // The progress dashboard links to ?lesson=7. Keep the regular Practice
+    // navigation defaulting to lesson 1 for first-time visitors.
+    const requestedLesson = new URLSearchParams(window.location.search).get('lesson');
+    let current = requestedLesson !== null && /^[1-7]$/.test(requestedLesson)
+      ? Number(requestedLesson) - 1 : 0;
+    let practiceText = '';
+    let previousPracticeInput = '';
+    let lessonMistakes = {};
     const rows = ['QWERTYUIOP', 'ASDFGHJKL;', 'ZXCVBNM,./'];
     function updateKeyboard(next) {
       const board = $('#keyboard');
@@ -606,16 +723,22 @@
       input.disabled = false; input.value = '';
       stage.classList.remove('is-active','is-done');
       const lesson = lessons[current];
-      $('#practice-level').textContent = String(current + 1).padStart(2,'0') + ' / 06';
+      practiceText = current === 6 ? personalizedPrompt() : lesson.text;
+      previousPracticeInput = '';
+      lessonMistakes = {};
+      const weakKeys = topMistakes(3).map(([key]) => key.toUpperCase());
+      $('#practice-level').textContent = String(current + 1).padStart(2,'0') + ' / 07';
       $('#practice-title').textContent = lesson.title;
-      $('#practice-description').textContent = lesson.description;
+      $('#practice-description').textContent = current === 6
+        ? (weakKeys.length ? `Focus on: ${weakKeys.join(', ')}. These keys caused the most mistakes in your tests.` : 'A sample exercise for now. Finish typing tests to personalize your weak-key training.')
+        : lesson.description;
       $('#practice-accuracy').textContent = '100%';
       $('#practice-progress').style.width = '0%';
       $('#lesson-message').textContent = 'slow and accurate beats fast and messy.';
       prompt.classList.toggle('code-text', current === 5);
       prompt.scrollTop = 0;
-      paintPrompt(prompt, lesson.text, '');
-      updateKeyboard(lesson.text[0]);
+      paintPrompt(prompt, practiceText, '');
+      updateKeyboard(practiceText[0]);
       $$('[data-lesson]').forEach(button => {
         const selected = Number(button.dataset.lesson) === current;
         button.classList.toggle('selected', selected);
@@ -624,15 +747,18 @@
       if (focus) { input.focus({preventScroll:true}); stage.classList.add('is-active'); }
     }
     function inputChanged() {
-      const expected = lessons[current].text;
+      const expected = practiceText;
       if (input.value.length > expected.length) input.value = input.value.slice(0, expected.length);
       const entered = input.value;
+      tallyNewMistakes(expected, previousPracticeInput, entered, lessonMistakes);
+      previousPracticeInput = entered;
       $('#practice-accuracy').textContent = accuracy(expected, entered) + '%';
       $('#practice-progress').style.width = (entered.length / expected.length * 100) + '%';
       paintPrompt(prompt, expected, entered);
       updateKeyboard(expected[entered.length] || '');
       if (entered.length === expected.length) {
         input.disabled = true;
+        saveMistakes(lessonMistakes);
         stage.classList.add('is-done');
         paintPrompt(prompt, expected, entered, true);
         const result = accuracy(expected, entered);
@@ -655,6 +781,43 @@
       $('#best-wpm').textContent = count ? Math.max(...all.map(r => r.wpm)) : '—';
       $('#average-wpm').textContent = count ? Math.round(all.reduce((s,r) => s + r.wpm, 0) / count) : '—';
       $('#average-accuracy').textContent = count ? Math.round(all.reduce((s,r) => s + r.accuracy, 0) / count) + '%' : '—';
+      const tricky = $('#tricky-keys');
+      if (tricky) {
+        tricky.replaceChildren();
+        const keys = topMistakes(5);
+        if (!keys.length) tricky.textContent = 'No mistakes recorded yet.';
+        else keys.forEach(([key,num]) => {
+          const chip = document.createElement('span'); chip.className='mistake-key';
+          const letter = document.createElement('b'); letter.textContent=key.toUpperCase();
+          const total = document.createElement('small'); total.textContent=`${num} ${num === 1 ? 'mistake' : 'mistakes'}`;
+          chip.append(letter, total); tricky.appendChild(chip);
+        });
+      }
+      const accomplishments = [
+        {name:'First Steps',why:'Complete a typing test',done:count >= 1},
+        {name:'Regular Practice',why:'Complete five tests',done:count >= 5},
+        {name:'Speed Builder',why:'Reach at least 40 WPM',done:all.some(r=>r.wpm>=40)},
+        {name:'Accuracy Ace',why:'Reach at least 95% accuracy',done:all.some(r=>r.accuracy>=95)}
+      ];
+      const achievementContainer = $('#achievement-list');
+      if (achievementContainer) { achievementContainer.replaceChildren(); accomplishments.forEach(a=>{
+        const badge=document.createElement('div');badge.className='achievement'+(a.done?' achieved':'');
+        const symbol=document.createElement('span');symbol.className='achievement-symbol';symbol.textContent=a.done?'✓':'○';
+        const texts=document.createElement('span');const name=document.createElement('strong');name.textContent=a.name;
+        const help=document.createElement('small');help.textContent=a.why;texts.append(name,help);badge.append(symbol,texts);achievementContainer.appendChild(badge);
+      }); }
+      const mix = $('#mode-breakdown');
+      if (mix) { mix.replaceChildren();
+        const groups=[['words',all.filter(r=>r.mode==='words').length],['quotes',all.filter(r=>r.mode==='quotes').length],['code',all.filter(r=>r.mode==='code').length]];
+        groups.forEach(([label,num])=>{
+          const wrap=document.createElement('div');wrap.className='mode-row';
+          const heading=document.createElement('div');const lbl=document.createElement('span');lbl.textContent=label;
+          const value=document.createElement('strong');value.textContent=`${num} tests`;heading.append(lbl,value);
+          const track=document.createElement('div');track.className='mode-track';
+          const fill=document.createElement('div');fill.className='mode-fill';fill.style.width=(count?100*num/count:0)+'%';track.appendChild(fill);
+          wrap.append(heading,track);mix.appendChild(wrap);
+        });
+      }
       const rows = $('#history-rows');
       rows.replaceChildren();
       if (!count) {
@@ -665,7 +828,8 @@
       }
       all.slice(-15).reverse().forEach(record => {
         const tr = document.createElement('tr');
-        const label = record.mode === 'code' && record.language ? 'code / ' + (languageNames[record.language] || record.language) : record.mode;
+        const baseLabel = record.mode === 'code' && record.language ? 'code / ' + (languageNames[record.language] || record.language) : record.mode;
+        const label = baseLabel + (record.blind ? ' · blind' : '');
         const goalLabel = record.testType === 'quote' || record.mode === 'quotes' ? `${record.quoteLength || 'classic'} quote` : record.testType === 'words' ? `${record.wordGoal} words` : `${record.duration || 30}s`;
         const values = [new Date(record.date).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}),label,goalLabel,record.wpm,record.accuracy + '%'];
         values.forEach((value, index) => {
@@ -714,7 +878,7 @@
     }
     $('#clear-history').addEventListener('click', () => {
       if (confirm('Delete all typing test results saved in this browser?')) {
-        try { localStorage.removeItem(HISTORY_KEY); } catch { /* ignore */ }
+        try { localStorage.removeItem(HISTORY_KEY); localStorage.removeItem(MISTAKES_KEY); } catch { /* ignore */ }
         draw();
       }
     });
@@ -722,6 +886,7 @@
   }
 
   setupTheme();
+  setupContrast();
   setupTest();
   setupPractice();
   setupProgress();
