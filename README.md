@@ -1,3 +1,19 @@
+# TypeFlow v7 — Feedback Edition (December 2026)
+
+A peer-feedback update based on the team's November Progress Demo. **The website remains a typing trainer, not a programming tutorial.**
+
+New in v7:
+- Blind Mode: hides correct/incorrect highlighting and live accuracy/errors until the test is completed.
+- Personalized practice: a seventh lesson builds word drills from frequently mistyped letters in completed tests/lessons.
+- Optional High Contrast (Aa) setting, saved for this browser.
+- Progress insights: frequent-error keys, local achievements, and a breakdown of tests by mode.
+
+These changes preserve the original v6 keyboard/caret, Words, Quotes, Code, lesson and history features. Open `FEEDBACK_CHANGES.md` for the exact feedback-to-change mapping and demonstration guide.
+
+Deploy to GitHub Pages: keep `index.html`, `practice.html`, `progress.html`, `about.html` at repository root, and keep the CSS/JS inside `assets/`. To replace an earlier version, overwrite matching files; do not upload the containing folder as an additional directory.
+
+---
+
 # TypeFlow — Minimalist Typing Practice Website
 
 An original, distraction-free touch typing and **code typing** website made for Web Programming (IN206).
@@ -102,3 +118,10 @@ For best performance, run the website in a desktop browser (Chrome/Edge/Firefox)
 - Smooth: adaptive 36–85 ms; Fast: adaptive 36–55 ms; Instant: 0 ms.
 - Existing test modes, Quote lengths, and Code Words modes are unchanged.
 - Animation is an approximation, not a copy of Monkeytype's implementation.
+
+## v7.1 — Navigation and preference fixes
+
+- Remembers your most recent typing mode, time/word setting, code language, and quote length between page visits and refreshes.
+- The **Practice these keys** link on Progress now opens Lesson 07 — **Your Tricky Keys** instead of Lesson 01.
+- No changes to the existing result history, error tracking or v7 feedback features.
+- See `UX_FIXES.md` for before/after behavior and implementation details.

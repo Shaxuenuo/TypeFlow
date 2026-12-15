@@ -19,7 +19,7 @@
         <a href="progress.html" class="nav-link">progress</a>
         <a href="about.html" class="nav-link">about</a>
       </nav>
-      <button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch color theme" title="Switch color theme">☼</button>
+      <button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch color theme" title="Switch color theme">☼</button><button type="button" class="contrast-toggle" data-contrast-toggle aria-pressed="false" aria-label="Enable high contrast" title="Enable high contrast">Aa</button>
     </header>
 
     <main>
@@ -87,6 +87,11 @@
 
         <div class="stage-actions">
           <button type="button" id="restart-button" class="reset-button" title="Restart typing test"><span aria-hidden="true">↻</span> restart test</button>
+          <div class="blind-controls" role="group" aria-label="Live typing feedback">
+            <span>feedback</span>
+            <button type="button" data-blind="off" class="selected" aria-pressed="true">visible</button>
+            <button type="button" data-blind="on" aria-pressed="false" title="Hide correctness indicators until the test ends">blind mode</button>
+          </div>
           <div class="caret-controls" role="group" aria-label="Caret movement speed">
             <span>caret</span>
             <button type="button" data-caret-motion="instant" aria-pressed="false" title="No animation, position updates instantly">instant</button>
